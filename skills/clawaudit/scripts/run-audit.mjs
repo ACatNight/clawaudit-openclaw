@@ -56,12 +56,18 @@ function parseArgs(argv) {
 }
 
 function runCommand(bin, args, cwd) {
+  const isNodeScript = /\.(?:mjs|js|cjs)$/i.test(bin);
+  const execBin = isNodeScript ? process.execPath : bin;
+  const execArgs = isNodeScript ? [bin, ...args] : args;
+  const useShell = !isNodeScript && process.platform === "win32" && bin !== "git";
+
   try {
-    const stdout = execFileSync(bin, args, {
+    const stdout = execFileSync(execBin, execArgs, {
       cwd,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
       maxBuffer: 10 * 1024 * 1024,
+      shell: useShell,
     });
     return { exitCode: 0, stdout, stderr: "" };
   } catch (err) {
