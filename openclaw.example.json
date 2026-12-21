@@ -1,0 +1,33 @@
+{
+  "agent": {
+    "name": "ClawAudit",
+    "skillsDir": "~/.openclaw/skills"
+  },
+  "skills": {
+    "clawaudit": {
+      "default_base": "main",
+      "ledger_path": "/workspace/state/audit-ledger.json",
+      "cupaudit_bin": "/usr/local/bin/cupaudit",
+      "work_dir": "/tmp/clawaudit-work"
+    }
+  },
+  "plugins": {
+    "entries": {
+      "openshell": {
+        "enabled": true,
+        "config": {
+          "command": "openshell",
+          "mode": "remote",
+          "sandboxName": "clawaudit",
+          "policyPath": "./policies/clawaudit-openshell.yaml"
+        }
+      }
+    }
+  },
+  "channels": {
+    "discord": {
+      "enabled": true,
+      "botToken": "<YOUR_DISCORD_BOT_TOKEN>"
+    }
+  }
+}

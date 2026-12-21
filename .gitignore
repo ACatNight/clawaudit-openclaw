@@ -1,0 +1,9 @@
+node_modules/
+.env
+.env.*
+!.env.example
+state/audit-ledger.json
+reports/
+demo-repo/workspace/
+*.log
+.DS_Store

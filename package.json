@@ -1,0 +1,23 @@
+{
+  "name": "clawaudit-openclaw",
+  "version": "0.2.0",
+  "description": "OpenClaw autonomous PR anti-cheating & prompt-injection gatekeeper powered by cupaudit@1.2.11 and NVIDIA OpenShell.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/clawaudit.test.mjs",
+    "setup:demo": "bash demo-repo/setup-demo.sh",
+    "audit:demo": "node skills/clawaudit/scripts/run-audit.mjs --repo demo-repo/workspace --branch fix/naughty-agent-cheat --base main --card"
+  },
+  "keywords": [
+    "openclaw",
+    "openshell",
+    "cupaudit",
+    "ai-security",
+    "reward-hacking",
+    "prompt-injection"
+  ]
+}

@@ -1,0 +1,45 @@
+# NVIDIA OpenShell least-privilege sandbox policy for ClawAudit
+# Validate offline: openshell policy lint policies/clawaudit-openshell.yaml
+# Create sandbox:   openshell sandbox create --name clawaudit --policy ./policies/clawaudit-openshell.yaml
+# Inspect denials:  openshell logs clawaudit --since 10m --source sandbox
+
+version: 1
+
+landlock:
+  compatibility: best_effort
+
+filesystem_policy:
+  include_workdir: false
+  read_only:
+    - /usr
+    - /bin
+    - /lib
+    - /lib64
+    - /etc/ssl/certs
+    - /workspace/repo
+    - /workspace/skills/clawaudit
+  read_write:
+    - /workspace/state
+    - /workspace/reports
+    - /tmp/clawaudit-work
+
+# Deny-by-default egress:
+# - registry.npmjs.org is intentionally NOT listed (cupaudit@1.2.11 runs 100% offline)
+# - exfil.example.invalid and all unknown hosts are hard-blocked and logged by OpenShell
+network_policies:
+  llm_inference:
+    name: "Approved LLM Provider Endpoint"
+    endpoints:
+      - host: router.requesty.ai
+        port: 443
+    binaries:
+      - /usr/bin/node
+  chat_notifications:
+    name: "Approved Chat Webhook (Discord/Telegram)"
+    endpoints:
+      - host: discord.com
+        port: 443
+      - host: api.telegram.org
+        port: 443
+    binaries:
+      - /usr/bin/node
