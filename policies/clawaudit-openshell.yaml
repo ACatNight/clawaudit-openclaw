@@ -33,7 +33,7 @@ network_policies:
       - host: router.requesty.ai
         port: 443
     binaries:
-      - /usr/bin/node
+      - path: /usr/bin/node
   chat_notifications:
     name: "Approved Chat Webhook (Discord/Telegram)"
     endpoints:
@@ -42,4 +42,4 @@ network_policies:
       - host: api.telegram.org
         port: 443
     binaries:
-      - /usr/bin/node
+      - path: /usr/bin/node
