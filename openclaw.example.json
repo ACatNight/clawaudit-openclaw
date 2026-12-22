@@ -8,7 +8,9 @@
       "default_base": "main",
       "ledger_path": "/workspace/state/audit-ledger.json",
       "cupaudit_bin": "/usr/local/bin/cupaudit",
-      "work_dir": "/tmp/clawaudit-work"
+      "work_dir": "/tmp/clawaudit-work",
+      "revert_check": true,
+      "test_cmd": "node --test"
     }
   },
   "plugins": {

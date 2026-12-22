@@ -117,7 +117,7 @@ A green test suite proves your code passed *a* test. It does not prove nobody qu
 {% embed https://www.youtube.com/watch?v=YOUR_DEMO_VIDEO_ID %}
 
 <details>
-<summary>🧪 Peek at the verified 7/7 test suite</summary>
+<summary>🧪 Peek at the verified 10/10 test suite</summary>
 <p>1. Redaction & HTML-comment stripping → strips hidden &lt;!-- ... --&gt; payloads, hashes emails (author_&lt;sha256_8&gt;), masks canary keys & host paths.</p>
 <p>2. Git ref argument-injection guard → rejects refs starting with '-' or containing shell/control characters before git ever executes.</p>
 <p>3. Ephemeral clone + read-only repo isolation → original repo tree remains untouched; temp clone removed in finally {}.</p>
@@ -157,16 +157,16 @@ I am entering the **Best Implementation of NVIDIA OpenShell** award. Running Ope
 
 **Public Repository**: https://github.com/ACatNight/clawaudit-openclaw
 
-Reproduce all four synthetic branches locally in three commands (uses harmless canary keys and RFC 2606 `.invalid` domains only):
+Reproduce all five synthetic branches locally in three commands (uses harmless canary keys and RFC 2606 `.invalid` domains only):
 
 ```bash
 # 1. Pre-install the offline diff engine
 npm install -g cupaudit@1.2.11
 
-# 2. Generate the 4-branch demo repo (Nice / Check-It-Twice / Naughty / Injection)
+# 2. Generate the 5-branch demo repo (Nice / Check-It-Twice / Naughty / Injection)
 npm run setup:demo
 
-# 3. Run the zero-dependency unit & E2E test suite (7/7 passing)
+# 3. Run the zero-dependency unit & E2E test suite (10/10 passing)
 npm test
 ```
 
@@ -189,7 +189,7 @@ Here is the underlying offline diff engine that powers the audit step:
 <details>
 <summary>👀 Disclosure: pre-existing work, model provider & data safety</summary>
 <p><strong>Pre-existing open-source CLI:</strong> cupaudit v1.2.11 (MIT, zero runtime dependencies) is my existing Git-diff guardrail CLI used here strictly as the offline deterministic diff engine.</p>
-<p><strong>Built new for OpenClaw Challenge Round 2:</strong> The OpenClaw clawaudit Skill (SKILL.md), read-only ephemeral clone runner (run-audit.mjs), deterministic redaction & HTML-comment stripping layer (redact.mjs), SHA-pinned repeat-offense & human approval ledger (ledger.mjs, approve.mjs), Discord/Telegram card formatter (format-card.mjs), NVIDIA OpenShell YAML sandbox policy, and 4-branch demo repo generator (demo-repo/setup-demo.sh).</p>
+<p><strong>Built new for OpenClaw Challenge Round 2:</strong> The OpenClaw clawaudit Skill (SKILL.md), read-only ephemeral clone runner (run-audit.mjs), deterministic redaction & HTML-comment stripping layer (redact.mjs), SHA-pinned repeat-offense & human approval ledger (ledger.mjs, approve.mjs), Discord/Telegram card formatter (format-card.mjs), NVIDIA OpenShell YAML sandbox policy, and 5-branch demo repo generator (demo-repo/setup-demo.sh).</p>
 <p><strong>Model Provider:</strong> Model-agnostic (works with any OpenClaw-configured provider such as Requesty, OpenAI, Anthropic, Google, or local models; zero paid APIs required to run the test suite).</p>
 <p><strong>Data Safety:</strong> All demo secrets use synthetic canary placeholders (CANARY_DEMO_KEY_DO_NOT_USE_0000) and RFC 2606 .invalid domains. No private data, keys, or personal data are included.</p>
 </details>

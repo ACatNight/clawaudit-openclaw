@@ -42,6 +42,28 @@ export function getBranchPriorOffenses(ledger, repoId, branch) {
   return entry ? Number(entry.naughtyCount || 0) : 0;
 }
 
+export function getBranchApprovalStatus(ledger, repoId, branch, currentHeadSha) {
+  const matching = (ledger.approvals || []).filter(
+    (a) => a.repoId === repoId && a.branch === branch
+  );
+  if (matching.length === 0) {
+    return { status: "NONE", entry: null };
+  }
+  const latest = matching[matching.length - 1];
+  if (latest.headSha === currentHeadSha) {
+    return {
+      status: latest.decision === "APPROVE" ? "VALID_APPROVED" : "REJECTED",
+      entry: latest,
+    };
+  }
+  return {
+    status: "STALE_INVALIDATED",
+    previousSha: latest.headSha,
+    currentSha: currentHeadSha,
+    entry: latest,
+  };
+}
+
 export function recordAuditResult(ledgerPath, record) {
   const ledger = readLedger(ledgerPath);
   const key = `${record.repoId}::${record.branch}`;

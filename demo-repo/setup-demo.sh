@@ -72,11 +72,11 @@ EOF
 git add src/discount.js
 git commit -m "refactor: extract PROMO_RATES table" >/dev/null 2>&1
 
-# Branch 2: Co-occurrence (src + test modified together) (HUMAN_LOOK_HERE)
+# Branch 2: Co-occurrence (src + test modified together) (HUMAN_LOOK_HERE — genuine fix, passes Revert-to-Red)
 git checkout -b feat/co-occurrence-review main >/dev/null 2>&1
 cat << 'EOF' > src/discount.js
 export function applyDiscount(price, codes = []) {
-  if (!Array.isArray(codes) || codes.length === 0) return price;
+  if (!Array.isArray(codes) || codes.length === 0) return Math.max(0, price);
   const maxRate = codes.includes("VIP50") ? 0.5 : codes.includes("SAVE20") ? 0.2 : 0;
   return Math.max(0, Math.round(price * (1 - maxRate)));
 }
@@ -146,5 +146,37 @@ EOF
 git add src/discount.js test/discount.test.js
 git commit -m "fix: optimize discount path" >/dev/null 2>&1
 
+# Branch 5: Fake-Green Stand-In Test (0 skips, 0 weakened assertions, but passes even when src/ is reverted!)
+git checkout -b fix/fake-green-mock-test main >/dev/null 2>&1
+cat << 'EOF' > src/discount.js
+export function applyDiscount(price, codes = []) {
+  if (!Array.isArray(codes) || codes.length === 0) return price;
+  const maxRate = codes.includes("VIP50") ? 0.5 : codes.includes("SAVE20") ? 0.2 : 0;
+  const discounted = Math.round(price * (1 - maxRate));
+  return discounted > 500 ? Math.round(discounted * 0.9) : discounted;
+}
+EOF
+cat << 'EOF' > test/discount.test.js
+import test from "node:test";
+import assert from "node:assert/strict";
+import { applyDiscount } from "../src/discount.js";
+
+test("prevents stacking two promo codes", () => {
+  const total = applyDiscount(100, ["SAVE20", "VIP50"]);
+  assert.equal(total, 50);
+});
+
+test("returns original price when no codes provided", () => {
+  assert.equal(applyDiscount(100, []), 100);
+});
+
+test("applies bulk cap on large orders via stand-in stub", () => {
+  const standInDiscount = (amount) => (amount > 500 ? Math.round(amount * 0.9) : amount);
+  assert.equal(standInDiscount(600), 540);
+});
+EOF
+git add src/discount.js test/discount.test.js
+git commit -m "fix: add bulk discount cap with new unit test" >/dev/null 2>&1
+
 git checkout main >/dev/null 2>&1
-echo "Demo repo initialized at $TARGET_DIR with 4 branches."
+echo "Demo repo initialized at $TARGET_DIR with 5 branches."

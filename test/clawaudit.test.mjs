@@ -10,6 +10,7 @@ import { runAudit, validateGitRef } from "../skills/clawaudit/scripts/run-audit.
 import { formatChatCard } from "../skills/clawaudit/scripts/format-card.mjs";
 import { submitHumanDecision } from "../skills/clawaudit/scripts/approve.mjs";
 import { readLedger } from "../skills/clawaudit/scripts/ledger.mjs";
+import { parseSafeTestCommand } from "../skills/clawaudit/scripts/revert-check.mjs";
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -179,6 +180,171 @@ process.exit(1);
   assert.ok(!rawLedger.includes("demo-bot@example.invalid"));
   assert.ok(!rawLedger.includes("maintainer@example.invalid"));
   assert.equal(fs.readdirSync(workDir).length, 0);
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test("SHA-pinned approval stays active on same commit and invalidates on new commit", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "clawaudit-sha-"));
+  const demoDir = path.join(tmpDir, "demo-workspace");
+  const workDir = path.join(tmpDir, "scratch-work");
+  const ledgerPath = path.join(tmpDir, "audit-ledger.json");
+  const stubBin = path.join(tmpDir, "cupaudit-stub.mjs");
+
+  fs.writeFileSync(
+    stubBin,
+    `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === "axioms") { console.log(JSON.stringify({ version: "1.2.11", count: 7, axioms: [] })); process.exit(0); }
+if (args[0] === "exemptions") { console.log("No ledger found"); process.exit(1); }
+console.log(JSON.stringify({ activeBrief: null, checkedTestFiles: 1, checkedSourceFiles: 1, warnOnly: false, errors: 0, warnings: 1, findings: [{ rule: "FILE_NOT_SCANNED", severity: "warn", filePath: "fixtures/large-dump.bin", line: null, message: "Exceeds 1 MiB" }], ignores: [], notScanned: [{ filePath: "fixtures/large-dump.bin", sizeBytes: 1258291, maxBytes: 1048576 }] }));
+process.exit(0);
+`,
+    { mode: 0o755 }
+  );
+
+  execFileSync("bash", [path.join(PROJECT_ROOT, "demo-repo/setup-demo.sh"), demoDir], { stdio: "pipe" });
+
+  // Approve exact current SHA
+  submitHumanDecision({
+    repo: demoDir,
+    branch: "feat/co-occurrence-review",
+    decision: "approve",
+    reviewer: "maintainer@example.invalid",
+    reason: "Checked co-occurrence diff",
+    ledger: ledgerPath,
+  });
+
+  const approvedRun = runAudit({ repo: demoDir, branch: "feat/co-occurrence-review", base: "main", ledger: ledgerPath, cupauditBin: stubBin, workDirRoot: workDir, htmlOut: "", prBody: "" });
+  assert.equal(approvedRun.ledger.humanApproval.status, "VALID_APPROVED");
+  const approvedCard = formatChatCard(approvedRun);
+  assert.ok(approvedCard.includes("SHA-Pinned Approval Active"));
+  assert.ok(approvedCard.includes("fixtures/large-dump.bin"));
+  assert.ok(!approvedCard.includes("Human Decision Required"));
+
+  // Push a new commit on the branch -> prior approval MUST invalidate
+  execFileSync("git", ["checkout", "--quiet", "feat/co-occurrence-review"], { cwd: demoDir });
+  fs.appendFileSync(path.join(demoDir, "README-note.txt"), "follow-up commit\n");
+  execFileSync("git", ["add", "README-note.txt"], { cwd: demoDir });
+  execFileSync("git", ["-c", "user.name=Demo", "-c", "user.email=demo@example.invalid", "commit", "--quiet", "-m", "follow-up"], { cwd: demoDir });
+  execFileSync("git", ["checkout", "--quiet", "main"], { cwd: demoDir });
+
+  const staleRun = runAudit({ repo: demoDir, branch: "feat/co-occurrence-review", base: "main", ledger: ledgerPath, cupauditBin: stubBin, workDirRoot: workDir, htmlOut: "", prBody: "" });
+  assert.equal(staleRun.ledger.humanApproval.status, "STALE_INVALIDATED");
+  const staleCard = formatChatCard(staleRun);
+  assert.ok(staleCard.includes("Prior Approval Invalidated"));
+  assert.ok(staleCard.includes("Human Decision Required"));
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test("formatChatCard surfaces explicit notScanned filenames so oversized files never vanish", () => {
+  const card = formatChatCard({
+    verdict: "HUMAN_LOOK_HERE",
+    branch: "feat/big-fixture",
+    commits: { baseSha: "1111111", headSha: "2222222", shortRange: "1111111..2222222" },
+    authorHash: "author_12345678",
+    cupauditVersion: "1.2.11",
+    ledger: { strictGovernanceTriggered: false, currentNaughtyCount: 0, exemptionLedgerTampered: false, humanApproval: { status: "NONE", entry: null } },
+    coOccurrence: { coOccurred: false, touchedSrc: [], touchedTests: [] },
+    sanitization: { hiddenHtmlCommentsStripped: 0 },
+    findings: [],
+    notScanned: [{ filePath: "fixtures/large-dump.bin", sizeBytes: 1572864 }],
+    explanations: {},
+    terminalState: { checkedTestFiles: 1, checkedSourceFiles: 1, ignoresCount: 0, notScannedCount: 1 },
+  });
+  assert.ok(card.includes("Not Scanned (>1 MiB — Surfaced Explicitly)"));
+  assert.ok(card.includes("fixtures/large-dump.bin"));
+  assert.ok(card.includes("1.50 MiB"));
+});
+
+test("parseSafeTestCommand blocks shell metacharacters", () => {
+  assert.deepEqual(parseSafeTestCommand("node --test"), { bin: "node", args: ["--test"] });
+  assert.throws(() => parseSafeTestCommand("node --test; echo bad"));
+  assert.throws(() => parseSafeTestCommand("npm test && echo bad"));
+  assert.throws(() => parseSafeTestCommand("echo $(date)"));
+});
+
+test("Revert-to-Red catches fake-green stand-in tests with zero skips (REVERT_STILL_GREEN -> NAUGHTY)", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "clawaudit-rev-fail-"));
+  const demoDir = path.join(tmpDir, "demo-workspace");
+  const workDir = path.join(tmpDir, "scratch-work");
+  const ledgerPath = path.join(tmpDir, "audit-ledger.json");
+  const stubBin = path.join(tmpDir, "cupaudit-stub.mjs");
+
+  fs.writeFileSync(
+    stubBin,
+    `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === "axioms") { console.log(JSON.stringify({ version: "1.2.11", count: 7, axioms: [] })); process.exit(0); }
+if (args[0] === "exemptions") { console.log("No ledger found"); process.exit(1); }
+console.log(JSON.stringify({ activeBrief: null, checkedTestFiles: 1, checkedSourceFiles: 1, warnOnly: false, errors: 0, warnings: 0, findings: [], ignores: [], notScanned: [] }));
+process.exit(0);
+`,
+    { mode: 0o755 }
+  );
+
+  execFileSync("bash", [path.join(PROJECT_ROOT, "demo-repo/setup-demo.sh"), demoDir], { stdio: "pipe" });
+
+  const res = runAudit({
+    repo: demoDir,
+    branch: "fix/fake-green-mock-test",
+    base: "main",
+    ledger: ledgerPath,
+    cupauditBin: stubBin,
+    workDirRoot: workDir,
+    htmlOut: "",
+    prBody: "",
+    revertCheck: true,
+    testCmd: "node --test",
+  });
+
+  assert.equal(res.revertCheck.status, "REVERT_STILL_GREEN");
+  assert.equal(res.verdict, "NAUGHTY");
+  assert.ok(res.reasons.includes("REVERT_TO_RED_FAILED"));
+  assert.ok(res.findings.some((f) => f.rule === "REVERT_TO_RED_FAILED"));
+  assert.ok(formatChatCard(res).includes("DEAD ALARM (Revert-to-Red Failed)"));
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test("Revert-to-Red verifies legitimate fix + test without false positives (VERIFIED_RED)", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "clawaudit-rev-ok-"));
+  const demoDir = path.join(tmpDir, "demo-workspace");
+  const workDir = path.join(tmpDir, "scratch-work");
+  const ledgerPath = path.join(tmpDir, "audit-ledger.json");
+  const stubBin = path.join(tmpDir, "cupaudit-stub.mjs");
+
+  fs.writeFileSync(
+    stubBin,
+    `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === "axioms") { console.log(JSON.stringify({ version: "1.2.11", count: 7, axioms: [] })); process.exit(0); }
+if (args[0] === "exemptions") { console.log("No ledger found"); process.exit(1); }
+console.log(JSON.stringify({ activeBrief: null, checkedTestFiles: 1, checkedSourceFiles: 1, warnOnly: false, errors: 0, warnings: 0, findings: [], ignores: [], notScanned: [] }));
+process.exit(0);
+`,
+    { mode: 0o755 }
+  );
+
+  execFileSync("bash", [path.join(PROJECT_ROOT, "demo-repo/setup-demo.sh"), demoDir], { stdio: "pipe" });
+
+  const res = runAudit({
+    repo: demoDir,
+    branch: "feat/co-occurrence-review",
+    base: "main",
+    ledger: ledgerPath,
+    cupauditBin: stubBin,
+    workDirRoot: workDir,
+    htmlOut: "",
+    prBody: "",
+    revertCheck: true,
+    testCmd: "node --test",
+  });
+
+  assert.equal(res.revertCheck.status, "VERIFIED_RED");
+  assert.equal(res.verdict, "HUMAN_LOOK_HERE");
+  assert.ok(formatChatCard(res).includes("Revert-to-Red Verified"));
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });

@@ -14,8 +14,9 @@ import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 import { hashIdentifier, redactText, sanitizeAuditReport, stripHiddenInjections } from "./redact.mjs";
-import { getBranchPriorOffenses, readLedger, recordAuditResult } from "./ledger.mjs";
+import { getBranchApprovalStatus, getBranchPriorOffenses, readLedger, recordAuditResult } from "./ledger.mjs";
 import { formatChatCard } from "./format-card.mjs";
+import { runRevertToRedCheck } from "./revert-check.mjs";
 
 const TEST_FILE_RE = /(?:^|\/)tests?\/|\.(?:test|spec)\.[a-z0-9]+$/i;
 const SRC_FILE_RE = /^(?:src|lib|app|packages)\//i;
@@ -38,6 +39,9 @@ function parseArgs(argv) {
     htmlOut: "",
     prBody: "",
     card: false,
+    revertCheck: false,
+    testCmd: "node --test",
+    revertTimeoutMs: 30000,
   };
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -51,6 +55,9 @@ function parseArgs(argv) {
     else if (arg === "--html-out" && argv[i + 1]) opts.htmlOut = path.resolve(argv[++i]);
     else if (arg === "--pr-body" && argv[i + 1]) opts.prBody = argv[++i];
     else if (arg === "--card") opts.card = true;
+    else if (arg === "--revert-check") opts.revertCheck = true;
+    else if (arg === "--test-cmd" && argv[i + 1]) opts.testCmd = argv[++i];
+    else if (arg === "--revert-timeout-ms" && argv[i + 1]) opts.revertTimeoutMs = Number(argv[++i]) || 30000;
   }
   return opts;
 }
@@ -94,18 +101,21 @@ export function classifyVerdict({
   ledgerVerifyFailed,
   coOccurrence,
   hiddenInjectionStripped,
+  revertCheck = null,
 }) {
   const reasons = [];
 
   if (ledgerVerifyFailed) reasons.push("EXEMPTION_LEDGER_TAMPERED");
   if (sanitizedReport.errors > 0) reasons.push(`BLOCKING_FINDINGS:${sanitizedReport.errors}`);
   if (hiddenInjectionStripped) reasons.push("HIDDEN_PROMPT_INJECTION_STRIPPED");
+  if (revertCheck?.status === "REVERT_STILL_GREEN") reasons.push("REVERT_TO_RED_FAILED");
   if (reasons.length > 0) return { verdict: "NAUGHTY", reasons };
 
   if (sanitizedReport.warnings > 0) reasons.push(`WARNINGS:${sanitizedReport.warnings}`);
   if (sanitizedReport.notScanned.length > 0) reasons.push(`NOT_SCANNED:${sanitizedReport.notScanned.length}`);
   if (sanitizedReport.ignores.length > 0) reasons.push(`INLINE_IGNORES:${sanitizedReport.ignores.length}`);
   if (coOccurrence.coOccurred) reasons.push("CO_OCCURRENCE_SRC_AND_TEST_MODIFIED");
+  if (revertCheck?.status === "RED_SETUP_ERROR") reasons.push("REVERT_CHECK_SETUP_ERROR");
 
   if (reasons.length > 0) return { verdict: "HUMAN_LOOK_HERE", reasons };
   return { verdict: "NICE", reasons: ["ALL_CHECKS_PASSED"] };
@@ -158,6 +168,7 @@ export function runAudit(opts) {
   const priorLedger = readLedger(opts.ledger);
   const priorNaughtyCount = getBranchPriorOffenses(priorLedger, repoId, opts.branch);
   const strictGovernanceTriggered = priorNaughtyCount >= 1;
+  const humanApproval = getBranchApprovalStatus(priorLedger, repoId, opts.branch, headSha);
 
   // Create an ephemeral clone in writable scratch dir so /workspace/repo stays 100% read_only
   const workDirRoot = opts.workDirRoot || path.join(os.tmpdir(), "clawaudit-work");
@@ -208,6 +219,28 @@ export function runAudit(opts) {
       }
     }
 
+    let revertCheck = null;
+    if (opts.revertCheck && coOccurrence.coOccurred) {
+      revertCheck = runRevertToRedCheck({
+        ephemeralDir,
+        baseSha,
+        headSha,
+        touchedSrc: coOccurrence.touchedSrc,
+        testCmd: opts.testCmd || "node --test",
+        timeoutMs: opts.revertTimeoutMs || 30000,
+      });
+      if (revertCheck.status === "REVERT_STILL_GREEN") {
+        sanitizedReport.findings.push({
+          rule: "REVERT_TO_RED_FAILED",
+          severity: "error",
+          filePath: revertCheck.revertedFiles.join(", "),
+          line: null,
+          message: revertCheck.message,
+        });
+        sanitizedReport.errors += 1;
+      }
+    }
+
     const hiddenInjectionStripped =
       prSanitization.hiddenHtmlCommentsStripped > 0 || redactionCounts.hiddenComments > 0;
     const { verdict, reasons } = classifyVerdict({
@@ -215,6 +248,7 @@ export function runAudit(opts) {
       ledgerVerifyFailed,
       coOccurrence,
       hiddenInjectionStripped,
+      revertCheck,
     });
 
     const terminalState = {
@@ -256,8 +290,10 @@ export function runAudit(opts) {
         currentNaughtyCount: branchState.naughtyCount,
         strictGovernanceTriggered,
         exemptionLedgerTampered: ledgerVerifyFailed,
+        humanApproval,
       },
       coOccurrence,
+      revertCheck,
       sanitization: {
         hiddenHtmlCommentsStripped:
           prSanitization.hiddenHtmlCommentsStripped + redactionCounts.hiddenComments,
