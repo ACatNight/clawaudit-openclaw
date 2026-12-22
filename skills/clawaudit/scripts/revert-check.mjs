@@ -31,6 +31,9 @@ export function parseSafeTestCommand(rawCmd) {
 
 function runExec(bin, args, cwd, timeoutMs = 30000) {
   const useShell = process.platform === "win32" && bin !== "git" && bin !== "node";
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+
   try {
     const stdout = execFileSync(bin, args, {
       cwd,
@@ -39,6 +42,7 @@ function runExec(bin, args, cwd, timeoutMs = 30000) {
       maxBuffer: 10 * 1024 * 1024,
       timeout: timeoutMs,
       shell: useShell,
+      env,
     });
     return { exitCode: 0, stdout, stderr: "" };
   } catch (err) {
